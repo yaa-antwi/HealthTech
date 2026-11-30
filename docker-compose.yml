@@ -1,5 +1,9 @@
+
+name: resources
+
 services:
   db:
+    container_name: healthtech
     image: postgres:16.15
     environment:
       POSTGRES_USER: healthtech
@@ -22,3 +26,4 @@ services:
 
 volumes:
   pgdata:
+    name: resources_pgdata
