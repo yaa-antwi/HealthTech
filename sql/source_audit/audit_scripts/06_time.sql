@@ -28,16 +28,22 @@ UNION ALL SELECT 'diagnoses before admission', COUNT(*) FROM clinical.diagnoses 
 UNION ALL SELECT 'billing before admission', COUNT(*) FROM clinical.billing b JOIN clinical.encounters e ON e.encounter_id = b.encounter_id WHERE b.billed_at < e.admission_date;
 
 \echo ' 6E. Readmission holes: who comes back within 30 days, by how they left? '
-WITH next_visits AS (
-    SELECT discharge_disposition, discharge_date,
-           LEAD(admission_date) OVER (PARTITION BY patient_id ORDER BY admission_date, encounter_id) AS next_admission_date
+WITH encounters_with_next_admission AS (
+    SELECT encounter_id,
+           patient_id,
+           discharge_disposition,
+           discharge_date,
+           LEAD(admission_date) OVER (
+               PARTITION BY patient_id
+               ORDER BY admission_date, encounter_id
+           ) AS next_admission_date
     FROM clinical.encounters
-    WHERE discharge_date IS NOT NULL
 )
 SELECT discharge_disposition, COUNT(*) AS discharges,
        COUNT(*) FILTER (WHERE next_admission_date - discharge_date BETWEEN 0 AND 30) AS returned_within_30_days,
        COUNT(*) FILTER (WHERE next_admission_date < discharge_date) AS next_visit_starts_before_discharge
-FROM next_visits
+FROM encounters_with_next_admission
+WHERE discharge_date IS NOT NULL
 GROUP BY discharge_disposition
 ORDER BY discharge_disposition;
 
