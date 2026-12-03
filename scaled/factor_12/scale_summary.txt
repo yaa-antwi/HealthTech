@@ -1,0 +1,22 @@
+scale_up.py  factor=12  source=resources/data  output=scaled/factor_12
+ID shift sizes S (block k adds k*S): billing=8136613, diagnosis=4255613, encounter=2099464, patient=999997, procedure=6126378
+OK  specialties: fixed table, byte-identical copy, 12 rows
+OK  departments: fixed table, byte-identical copy, 33 rows
+OK  providers: fixed table, byte-identical copy, 318 rows
+OK  patients: 486240 rows = 12 x 40520; every value matches its source row; primary key unique by construction
+OK  encounters: 1664256 rows = 12 x 138688; every value matches its source row; primary key unique by construction
+OK  diagnoses: 3067344 rows = 12 x 255612; every value matches its source row; primary key unique by construction
+OK  procedures: 1516524 rows = 12 x 126377; every value matches its source row; primary key unique by construction
+OK  billing: 1639344 rows = 12 x 136612; every value matches its source row; primary key unique by construction
+Blank-value counts (input x factor must equal output):
+OK  patients.sex: 3372 blank -> 40464
+OK  encounters.department_id: 57434 blank -> 689208
+OK  encounters.discharge_date: 565 blank -> 6780
+Orphan references (rows pointing at a parent that does not exist):
+OK  encounters.patient_id -> patients.patient_id: 95 orphans -> 1140
+OK  encounters.provider_id -> providers.provider_id: 240 orphans -> 2880
+OK  diagnoses.encounter_id -> encounters.encounter_id: 0 orphans -> 0
+OK  procedures.encounter_id -> encounters.encounter_id: 0 orphans -> 0
+OK  procedures.provider_id -> providers.provider_id: 0 orphans -> 0
+OK  billing.encounter_id -> encounters.encounter_id: 311 orphans -> 3732
+ALL CHECKS PASSED. Next: load, then run 04_stored_twice.sql and expect factor x the sample counts.

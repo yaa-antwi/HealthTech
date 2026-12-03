@@ -16,3 +16,5 @@ __pycache__/
 !data/sample/**
 # Jupyter
 .ipynb_checkpoints/
+*.log
+!sql/benchmarks/before_results/*.csv

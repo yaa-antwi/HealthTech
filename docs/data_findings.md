@@ -1,123 +1,156 @@
-﻿# HealthTech source database diagnosis
+﻿# Data findings: HealthTech Analytics
 
-## Scope and measurement
+## Summary
 
-- Scale: 138,688 encounters, loaded into the untouched `clinical` schema.
-- Database: PostgreSQL 16.15, 1 CPU, 1 GB RAM, `shared_buffers=128MB`.
-- Baseline method: container restarted before one cold run; five warm runs; median of warm runs reported.
-- Results below are sample evidence only. They are not presented as 500,000-encounter or 3× results.
+The clinical database declares no links between its tables, and it holds repeated and empty values. I tested each problem against the four questions on the 138,688-row sample. Three problems change what Dr Mensah would act on: how a readmission is defined, the missing history of which department a provider worked in, and what "revenue" means. The rest move the numbers by about 1% or less, but the source cannot be fixed by us, so the reporting layer has to handle them at every refresh. I changed nothing in the clinical database. Timings at the scaled size are pending, because the scaling script has not been supplied yet.
 
-| Question | Cold run | Median of 5 warm runs |
-|---|---:|---:|
-| Q1 specialty workload | 351.836 ms | 268.553 ms |
-| Q2 diagnosis-procedure combinations | 1021.443 ms | 866.030 ms |
-| Q3 30-day readmissions | 216.386 ms | 163.070 ms |
-| Q4 revenue by specialty/month | 198.618 ms | 145.198 ms |
+## Reconciliation
 
-## Ranked findings
+| Stage | Rows | Delta | Reason |
+|---|---|---|---|
+| Visits loaded from the sample files | 138,688 | n/a | Matches the load counts |
+| Q1 busy specialties: visits counted | 138,688 | 0 | Nothing dropped. 240 visits with no matching provider appear as "Unknown specialty" |
+| Q1 after removing duplicate visits | 138,427 | -261 | Exact copies of other visits (F-08) |
+| Q3 readmissions: discharges counted | 138,123 | -565 | Visits with no discharge date cannot count as discharges (F-01) |
+| Q3 returned within 30 days | 33,463 | n/a | 24.2% of discharges, under the brief's rule |
+| Q4 revenue: bills loaded | 136,612 | n/a | Charged 265,274,207.01, paid 183,612,932.65 |
+| Q4 after leaving out bills with no visit | 136,301 | -311 | Charged 636,177.56 less, paid unchanged (F-04) |
+| Q4 after also removing duplicate bills | 135,882 | -419 | Charged 263,767,914.62, paid 183,016,148.43. In total 730 bills and 1,506,292.39 charged are removed (F-04) |
+| Q2 diagnosis and procedure rows after the join | 237,018 | n/a | One row for every diagnosis and procedure pair inside a visit |
+| Q2 distinct visit and code pairs | 235,126 | -1,892 | Duplicate diagnosis rows (F-05) |
 
-### 1. Missing relationships are not enforced
+## Findings, ranked by risk
 
-**Evidence:** The source declares no foreign keys. 240 encounters reference missing providers, 95 reference missing patients, 311 billing rows reference missing encounters, and all 311 billing orphan rows charge 636,177.56 and pay 0.00.
+### F-01: The readmission rule has holes - Severity: High
 
-**Impact:** Joins can silently lose encounters or produce revenue with no valid clinical source. Because 240 providers and 95 patients are already missing in the extracted relationships, reporting cannot assume referential integrity.
+- **What it is:** The brief's rule counts any new visit within 30 days of a discharge. That also counts patients who died, planned returns, and visits that overlap the earlier stay.
+- **How I detected it:** Audit script 06 (time), the Q3 query (version 2), test 8C in `fault_effect.sql` and test 11A in `ranking_evidence.sql`.
+- **Scale:** 33,463 of 138,123 discharges (24.2%) are followed by a visit within 30 days. After a discharge that ended in death, 744 of 2,679 (27.8%) have a later visit. After a planned readmission, 1,636 of 4,932 (33.2%) do. 1,438 visits start before the earlier visit's discharge. 565 visits have no discharge date, and 180 have a discharge date before the admission date.
+- **Effect on the client's number:** Oncology shows the highest rate, 27.1%. Leaving out discharges that ended in death or a planned readmission, it falls to 23.8%, in line with the other specialties (23.2% to 25.2%). Duplicate visits and open visits move any rate by 0.1 point at most.
+- **What I did about it:** Planned, not built yet. The reporting layer will store each discharge's next admission date, so any window or exclusion is a new query. It will show the brief's rule and a stricter rule side by side, clearly labelled.
+- **Residual risk:** Which returns count as a readmission is a policy choice for Dr Mensah's team. The schema says an empty discharge date means the visit was never closed. 253 of the 565 are in the last month of the data and are probably current stays. The other 312 cannot be explained from the data. Who decides: Dr Mensah's clinical informatics team.
 
-**Risk:** Critical for correctness and revenue. It affects multiple reports.
+### F-02: Which department a provider worked in at the time is not kept - Severity: High
 
-### 2. Revenue is vulnerable to duplicate billing
+- **What it is:** The source stores one current department for each provider. The department column on visits was added in a system upgrade partway through, so it is empty before that. The brief requires past reports to show where a provider was at the time.
+- **How I detected it:** Audit scripts 02, 04 and 07, and tests 9A to 9E in `department_recoverability.sql`.
+- **Scale:** 57,434 of 138,688 visits (41.4%) have no department, all between Sep 2024 and Jun 2025. 29 of 318 providers appear in two departments. 27 of them flip between the two 3 to 43 times.
+- **Effect on the client's number:** None on the four answers today, because they group by specialty. The effect is on any past report by department.
+- **What I did about it:** Planned, not built yet. A history table with a start date and an end date for each provider and department, kept from now on. The past is filled by carrying a provider's earliest known department backwards, and marked as inferred.
+- **Residual risk:** In a test that hid Jul 2025 to Apr 2026 and used the 4 months after it as evidence:
+  - 52,035 of the empty visits (90.6%) belong to 289 providers who stayed in one department. Carrying their earliest known department back was right for all 52,376 hidden visits of such providers.
+  - 5,307 (9.2%) belong to 29 providers who moved. Carrying back was right for 3,224 of 5,253 hidden visits (61.4%). The provider's current department was right for 1,737 (33.1%).
+  - 92 (0.2%) belong to 85 providers missing from the provider list. They are lost.
+  - Hire dates do not help, because all 318 providers were hired before Sep 2024. Nothing before Sep 2024 exists in the extract.
+  - The test cannot see a move before Jul 2025 by a provider who has stayed put since. So "right for all" means no contradiction found, not proven.
+  - Confidence: high for the 90.6%, on that condition. Low for the 9.2%. None for the 0.2%. Who decides: Dr Mensah's team, who can confirm provider moves from staff records.
 
-**Evidence:** 420 duplicate billing groups contain 420 extra rows and 872,820.60 in extra charges. As-is billed totals are 265,274,207.01 charged and 183,612,932.65 paid. Removing duplicate and orphan billing rows leaves 263,767,914.62 charged and 183,016,148.43 paid.
+### F-03: Nobody has said what "revenue" means - Severity: High
 
-**Impact:** A billing fact or join that counts each row verbatim overstates revenue. One billing row may also represent a different grain from one encounter.
+- **What it is:** Each bill has a charged amount and a paid amount, but the paid amount does not follow the payment status.
+- **How I detected it:** Tests 10C and 8D, test 11B, and the Q4 query.
+- **Scale:** 265.27M charged and 183.61M paid, a gap of 81.66M (30.8%). Paid is 68.6% to 69.5% of charged in every status, including written off. 9,056 bills marked paid show zero paid. 577 bills show more paid than charged.
+- **Effect on the client's number:** Q4's total is either 265.27M or 183.61M. The order of specialties is the same either way, except that ranks 4 and 5 swap.
+- **What I did about it:** Planned, not built yet. Charged is the main figure, with paid beside it labelled "recorded payments".
+- **Residual risk:** Charged includes bills that were written off, so it can look higher than what the hospital earns. Who decides: finance, with Dr Mensah.
 
-**Risk:** Critical because leadership revenue decisions depend on the total.
+### F-04: Bills with no visit, and duplicate bills - Severity: Medium
 
-### 3. The readmission sequence was calculated incorrectly in the original Q3 and audit
+- **What it is:** 311 bills point to a visit that does not exist. 420 bills are exact copies of another bill.
+- **How I detected it:** Audit scripts 01 and 04, and test 8D.
+- **Scale:** The 311 bills carry 636,177.56 charged and nothing paid (0.24% of charges). The 420 copies carry 872,820.60 charged and 596,784.22 paid. One bill is in both groups. Together 1,506,292.39 (0.57%) of charges.
+- **Effect on the client's number:** Q4's charged total is 0.57% too high if both are left in.
+- **What I did about it:** Planned, not built yet. Remove duplicate bills by a rule (same visit, charge, payer, date, paid amount and status). Keep unmatched bills under "Unknown specialty" and show their count.
+- **Residual risk:** All 419 visits that have two bills match the duplicate rule, so none look like genuine second bills. That cannot be proven. Who decides: the billing team.
 
-**Evidence:** Both the original Q3 and audit 6E applied `LEAD()` after filtering to discharged encounters. The sequence is now rebuilt across all encounters first, then discharged encounters are filtered only for the result.
+### F-05: Diagnosis codes in two spellings, and duplicate diagnoses - Severity: Medium
 
-**Impact:** The corrected method is the only method that observes a patient's actual next encounter. At the sample scale it identifies 33,463 qualifying returns among 138,123 discharges, compared with the previously saved 33,352 result.
+- **What it is:** The same code appears with and without the dot, for example `C50.911` and `C50911`. The schema notes say the codes were typed by hand in more than one system. 2,100 diagnosis rows are extra copies.
+- **How I detected it:** The Q2 output, tests 8E and 8F, and test 11E. Test 8F only checked spaces and capital letters, so it did not catch this.
+- **Scale:** 37 codes as stored are really 20. 15,114 of 255,612 diagnosis rows (5.9%) lack the dot. The pair list has 555 groups and should have 300.
+- **Effect on the client's number:** Q2's top pair, breast cancer with chemotherapy, is 1,568 as stored and 1,619 after cleaning. The joined rows overstate the real pairs by 1,892.
+- **What I did about it:** Planned, not built yet. Clean the code at load (the dot goes after the third character). Keep each diagnosis once per visit. Q2 counts the visits that carry both, never the joined rows.
+- **Residual risk:** The dot rule is checked only on the 20 codes in the sample. A code in a new format would slip through. Who decides: the clinical coding team.
 
-**Risk:** High. A readmission is a sequence across encounter types, not only across discharge records.
+### F-06: No links are declared between the tables - Severity: Medium
 
-### 4. Duplicate encounter and diagnosis copies can distort counts
+- **What it is:** Only primary keys are declared, and no foreign keys. Several links are broken.
+- **How I detected it:** Audit script 01, and test 11D.
+- **Scale:** 0 foreign keys. 95 visits point to no patient. 240 point to no provider. 311 bills point to no visit.
+- **Effect on the client's number:** 240 visits (0.17%) show as "Unknown specialty" in Q1, and 239 discharges in Q3.
+- **What I did about it:** Planned, not built yet. Check every link at every load. Keep unmatched rows in an "unknown" group with a count, and never drop them.
+- **Residual risk:** New broken links will keep arriving as the data grows, about 20% a year, and we cannot fix the source. Of the 126,377 procedures, 126,169 carry the same provider as their visit. The other 208 belong to visits whose own provider is missing. Who decides: the owner of the clinical system.
 
-**Evidence:** 261 duplicate encounter groups contain 261 extra rows. Deduplicated encounter counts remove 54 emergency, 54 inpatient, and 153 outpatient copies. There are 2,100 duplicate diagnosis groups with 2,100 extra rows.
+### F-07: Specialty copied onto visits - Severity: Low
 
-**Impact:** `COUNT(*)` can overstate activity and diagnosis combinations can become false repeats.
+- **What it is:** The front end writes the specialty onto each visit. It sometimes disagrees with the provider's own record. Department names also sometimes differ from the specialty.
+- **How I detected it:** Audit script 04 (including 4I), and tests 8B and 10D.
+- **Scale:** 1,397 of 138,448 visits (1.0%) disagree on specialty. 2,681 of 81,254 (3.3%) have a department name that differs from the visit's specialty.
+- **Effect on the client's number:** Using the other source changes 732 of 931 report cells, moves 727 visits net, and the biggest change in one cell is 12.
+- **What I did about it:** Planned, not built yet. Use the provider's record (decided), and keep the visit's own copy as a check column. Where visit and provider disagree and a department exists, the department agrees with the provider in 758 of 780 cases (97.2%).
+- **Residual risk:** 617 of the disagreements fall in the months with no department, so they cannot be tested. The provider record is current only. A doctor who changed specialty would carry the new one onto old visits. Who decides: Dr Mensah's team.
 
-**Risk:** High for encounter volume and diagnosis-procedure combinations.
+### F-08: Duplicate visits - Severity: Low
 
-### 5. The source has no historical provider department
+- **What it is:** 261 visits are exact copies of another visit.
+- **How I detected it:** Audit script 04, and test 8A.
+- **Scale:** 54 emergency, 54 inpatient and 153 outpatient (0.19%). None carry a bill.
+- **Effect on the client's number:** Q1's visit counts are 0.19% too high. Q3's rates move by 0.1 point at most.
+- **What I did about it:** Planned, not built yet. Keep one copy of each by a rule.
+- **Residual risk:** Two genuine identical visits on the same day cannot be told apart from copies. Who decides: the owner of the clinical system.
 
-**Evidence:** Provider department is only populated on encounter rows from 2025-07-01, covering 10 of 24 months. Before that, 57,434 encounters have no department. The 318-provider comparison test says every provider's current department matches its latest encounter department, but this proves only current agreement, not historical accuracy.
+### F-09: Dates out of range, and possible duplicate patients - Severity: Low
 
-**Impact:** A provider's department at encounter time can be inferred only from encounter department evidence. Earlier departments are not recoverable from the extract. Current provider department is not a safe historical substitute.
+- **What it is:** Some procedure dates look wrong. Some patients share a name and a date of birth.
+- **How I detected it:** Audit scripts 05 and 06.
+- **Scale:** 112 procedures are dated after 2026-08-31, the last date in the extract. 159 are dated after the visit's discharge. 240 groups share a name and date of birth but have different patient numbers.
+- **Effect on the client's number:** None on the four answers directly. Duplicate patients could overstate distinct patients in Q1 by up to about 0.6% (240 of 40,520).
+- **What I did about it:** Planned, not built yet. Do not merge patients. Flag the groups.
+- **Residual risk:** Shared details do not prove the same person. Who decides: patient registration.
 
-**Confidence:** Partially recoverable for 2025-07-01 onward; low confidence about exact move dates before tracking began. `WHERE tracking begins` is the limiting evidence.
+### F-10: Sex spelled ten ways, and hospital name repeated - Severity: Low
 
-**Risk:** High for compliance and historical reporting.
+- **What it is:** The sex field has 10 spellings. The hospital name is repeated on every department row.
+- **How I detected it:** Audit scripts 03 and 04.
+- **Scale:** 10 spellings. 33 department rows repeat 3 hospital names.
+- **Effect on the client's number:** None. The four questions use neither.
+- **What I did about it:** Planned, not built yet. Clean sex only if a report needs it. Keep hospitals as their own small list.
+- **Residual risk:** None for the four questions. Who decides: patient registration.
 
-### 6. Encounter specialty has two competing sources
+### F-11: The four questions are slow on the clinical schema - Severity: pending
 
-**Evidence:** The encounter stores a denormalised `specialty_id`, while the provider record has a specialty. In the audit, 1,397 encounters disagree with the provider's current specialty. The denormalised visit and provider department agree in 758 of 780 disagreements with both fields available.
+- **What it is:** The brief says every report drags the clinical database down, and today a readmission rate takes over an hour.
+- **How I detected it:** Not measured yet.
+- **Scale:** Pending. Timings must be at the scaled size from the scaling script, at its default factor and at three times that factor, and I do not have the script yet. Timings on the sample are practice only.
+- **Effect on the client's number:** Pending.
+- **What I did about it:** Pending.
+- **Residual risk:** Pending.
 
-**Impact:** Q1 totals and readmission attribution can change depending on whether specialty is taken from the encounter or provider.
+## Looked wrong, is not wrong
 
-**Risk:** High. The source of truth must be declared before building the reporting layer.
+| Apparent problem | Why it looks wrong | Why it is actually fine |
+|---|---|---|
+| 5,293 visits cross a month end | They seem to be counted in two months | Each visit is counted once, in its admission month. Only a question about bed days would care |
+| 208 procedures have a different provider from their visit | It looks like several providers share one visit | In all 208 the visit's own provider is missing from the provider list. In the other 126,169 the provider is the same |
+| 240 groups share a name and date of birth | They look like duplicate patients | Shared details do not prove the same person |
+| Department names equal specialty names | It looks like the same fact stored twice | The 3 hospitals name their departments after the 12 specialties |
+| Hospital name repeated on all 33 department rows | It looks wasteful | Only 3 hospital names exist, and no report uses them |
+| Bill date equals the visit's start date for all 136,301 billed visits | It looks like a copied field | The month is the same under either choice, so Q4 gives the same answer |
+| 54,152 visits (39.0%) have no procedure | It looks like missing data | Every visit with a procedure also has a diagnosis. I have no evidence of a fault |
 
-### 7. Distinct-patient reporting cannot be summed across report rows
+## Could not verify
 
-**Evidence:** In each month, the sum of `(month, specialty, visit_type)` distinct-patient counts exceeds the month's true distinct-patient count by roughly 13% to 16.5%. A patient can appear in several specialties or visit types.
-
-**Impact:** Cross-group totals must query encounter-patient detail or store a supported aggregated grain. Summing report rows is wrong.
-
-**Risk:** High for workload reporting.
-
-### 8. ICD-10 storage needs normalization
-
-**Evidence:** 37 stored diagnosis codes, 15,114 diagnosis rows missing the dot, and 20 codes after applying a dot after the third character.
-
-**Impact:** Code spellings and missing separators split one clinical concept across multiple report groups.
-
-**Risk:** Medium-high for diagnosis and combination reporting.
-
-### 9. Time defects can misclassify encounters
-
-**Evidence:** 565 encounters have no discharge date. There are 180 discharges before admission (37 emergency, 41 inpatient, 102 outpatient), 112 procedures after the extract end, 159 procedures after discharge, and 1,125+ next-admission anomalies in at least some disposition categories.
-
-**Impact:** Open encounters, impossible dates, and after-discharge procedures require explicit inclusion or exclusion rules.
-
-**Risk:** Medium-high for workload and readmission correctness.
-
-### 10. Billing and encounter month coincide in this extract
-
-**Evidence:** Every billing row with an encounter is billed in the encounter admission month: 0 of 136,301 differ. This is useful evidence for the sample, not proof of a future rule.
-
-**Impact:** The reporting layer can initially use encounter admission month for reconciliation, but billing refresh logic should preserve `billed_at` and retain both interpretations.
-
-**Risk:** Medium, because future business rules may change.
-
-### 11. Apparent free-text and patient duplication findings that are not yet proven
-
-**Evidence:** Sex contains several spellings, but there are no clinical diagnosis-code duplicates with conflicting descriptions. 240 groups share name and date of birth under different patient IDs. These IDs may represent genuine duplicates or legitimate individuals sharing identity attributes.
-
-**Impact:** Do not merge patients or sexes without stronger evidence such as matching IDs, encounter overlap, or external identity matching.
-
-**Risk:** Medium until independently verified.
-
-## Readmission limitation
-
-The corrected sample definition is: **an encounter with a discharge date, followed by the patient's next encounter whose admission falls 0–30 days after that discharge.**
-
-Open holes remain:
-
-- 565 encounters have no discharge date and cannot enter the denominator.
-- 180 discharge dates precede admission.
-- Next admission can occur before discharge in 1,438 discharges across the disposition audit.
-- Death and planned readmission dispositions are legitimate discharges but may not represent avoidable readmissions.
-- The extract cannot distinguish readmissions across the health network from external encounters.
-
-## 3× scale status
-
-The supplied bundle and workspace do not contain `scale_up.py`, a 3× data generator, or the brief-mentioned shared measurement template. Therefore the default-scale measurements above are complete, while 3× timings and scaled source results cannot be produced honestly yet. They should not be inferred from sample timings or presented as measured evidence.
+| Open question | Who can answer it |
+|---|---|
+| Which returns count as a readmission (deaths, planned returns) | Dr Mensah's clinical informatics team |
+| Whether the 565 visits with no discharge date are still in hospital or never closed | The owner of the clinical system |
+| Whether a provider who looks stable moved department before Jul 2025 | Staff records |
+| Which department the 29 providers who moved were in on a given date | Staff records |
+| Which of charged or paid is revenue, and why paid is about 69% in every status | Finance |
+| Whether the 419 pairs of bills are errors or genuine second bills | The billing team |
+| Whether the bill date is the real billing date | The billing team |
+| Why 2,806 visits (2.0%) have no bill | The billing team |
+| Whether the common diagnosis and procedure pairs mean anything clinically. Every pair shows 700 to 900 visits except breast cancer with chemotherapy at 1,619. The source records no link between a procedure and a diagnosis | Dr Mensah's clinical informatics team |
+| Whether patients who share a name and date of birth are the same person | Patient registration |
+| Whether the sample behaves like the full extract. Counts and percentages here are from 138,688 visits | Measured later, on the scaled data |
+| How long the four questions take at the scaled size | Measured later, once the scaling script is supplied |

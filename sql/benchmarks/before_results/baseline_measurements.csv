@@ -1,0 +1,5 @@
+sql_file,scale,cold_ms,warm_runs_ms,median_warm_ms
+sql/benchmarks/before/q1_specialty_workload.sql,default,351.836,"278.012,259.165,268.46,275.865,268.553",268.553
+sql/benchmarks/before/q2_diagnosis_procedure_pairs.sql,default,1021.443,"895.955,866.03,915.538,831.824,849.415",866.03
+sql/benchmarks/before/q3_readmission_by_specialty.sql,default,216.386,"172.535,164.795,144.727,145.945,163.07",163.07
+sql/benchmarks/before/q4_revenue_by_specialty_month.sql,default,198.618,"153.721,145.198,136.278,144.529,155.444",145.198

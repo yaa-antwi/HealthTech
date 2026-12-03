@@ -1,0 +1,10 @@
+sql_file,scale,cold_ms,warm_runs_ms,median_warm_ms,p95_warm_ms,worst_warm_ms
+sql/benchmarks/before/q1_specialty_workload.sql,default,955.587,"1006.209,1121.339,1161.849,1039.297,1008.783",1039.297,1161.849,1161.849
+sql/benchmarks/before/q1_specialty_workload.sql,default,1358.34,"2512.667,3397.157,3804.831,1890.893,1193.543",2512.667,3804.831,3804.831
+sql/benchmarks/before/q2_diagnosis_procedure_pairs.sql,default,5961.548,"4952.055,5978.214,4916.14,5253.892,5045.324",5045.324,5978.214,5978.214
+sql/benchmarks/before/q3_readmission_by_specialty.sql,default,756.854,"568.667,679.943,568.882,602.865,573.991",573.991,679.943,679.943
+sql/benchmarks/before/q4_revenue_by_specialty_month.sql,default,1439.534,"1063.73,906.348,1176.39,753.694,1029.153",1029.153,1176.39,1176.39
+sql/benchmarks/before/q1_specialty_workload.sql,3x,6107.645,"4234.625,4451.722,4422.838,5408.24,5220.398",4451.722,5408.24,5408.24
+sql/benchmarks/before/q2_diagnosis_procedure_pairs.sql,3x,20143.092,"20840.109,21389.68,20442.229,21358.644,19844.422",20840.109,21389.68,21389.68
+sql/benchmarks/before/q3_readmission_by_specialty.sql,3x,1641.127,"1636.716,1704.802,1915.472,1701.651,1647.198",1701.651,1915.472,1915.472
+sql/benchmarks/before/q4_revenue_by_specialty_month.sql,3x,3059.762,"3255.835,3643.412,3451.126,3367.507,3527.067",3451.126,3643.412,3643.412
