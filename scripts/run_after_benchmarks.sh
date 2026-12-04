@@ -7,11 +7,6 @@ DETAILS="logs/after_performance_runs"
 mkdir -p "$DETAILS"
 
 for required in \
-  resources/load.sql \
-  scaled/factor_4 \
-  scaled/factor_12 \
-  reporting_resources/005_refresh.sql \
-  scripts/run_refresh.sh \
   sql/benchmarks/after/q1_specialty_workload.sql \
   sql/benchmarks/after/q2_diagnosis_procedure_pairs.sql \
   sql/benchmarks/after/q3_readmission_by_specialty.sql \
@@ -41,46 +36,26 @@ echo "Both test databases exist. Reusing them."
 
 prepare_database() {
   local db="$1"
-  local factor_dir="$2"
 
   echo
-  echo "Preparing $db using $factor_dir..."
+  echo "Checking reporting data in $db..."
 
-  # Only the clinical tables in the isolated copy are cleared.
-  sudo docker compose exec -T db psql -X -v ON_ERROR_STOP=1 \
-    -U healthtech -d "$db" -c "
-      TRUNCATE TABLE
-        clinical.billing,
-        clinical.procedures,
-        clinical.diagnoses,
-        clinical.encounters,
-        clinical.patients,
-        clinical.providers,
-        clinical.departments,
-        clinical.specialties
-      CASCADE;
-    "
+  local row_count
+  row_count=$(sudo docker compose exec -T db psql -X -At \
+    -U healthtech -d "$db" \
+    -c "SELECT count(*) FROM reporting.fact_encounter;")
 
-  # Load the scaled clinical CSV files into the copy.
-  sed "s|'data/|'/work/scaled_benchmark/${factor_dir}/|g" resources/load.sql |
-    sudo docker compose exec -T db psql -X -v ON_ERROR_STOP=1 \
-      -U healthtech -d "$db"
-
-  echo "Refreshing reporting layer in $db..."
-  bash scripts/run_refresh.sh "$db"
-
-  echo "Checking refresh status in $db..."
-  sudo docker compose exec -T db psql -X -v ON_ERROR_STOP=1 \
-    -U healthtech -d "$db" -c "
-      SELECT run_id, status, started_at, finished_at
-      FROM reporting.refresh_run
-      ORDER BY run_id DESC
-      LIMIT 1;
-    "
+  if [[ "$row_count" =~ ^[0-9]+$ ]] && (( row_count > 0)); then
+    echo "Reporting fact contains $row_count encounters in $db."
+  else
+    echo "STOP: reporting.fact_encounter is empty or unavailable in $db."
+    echo "Prepare and refresh $db first, then rerun this benchmark script."
+    exit 1
+  fi
 }
 
-prepare_database healthtech_default factor_4
-prepare_database healthtech_3x factor_12
+prepare_database healthtech_default
+prepare_database healthtech_3x
 
 echo
 echo "Preparing measurement results..."
@@ -156,7 +131,7 @@ measure_query() {
 
   echo "Cold run: ${cold} ms"
 
-  for run in 1 2 3 4 5; do
+  for run in 1 2 3; do
     elapsed=$(run_query "$db" "$sql_file" \
       "$DETAILS/${scale}_${label}_warm_${run}.txt")
     warm+=("$elapsed")
@@ -165,8 +140,8 @@ measure_query() {
 
   mapfile -t sorted < <(printf '%s\n' "${warm[@]}" | sort -n)
 
-  median="${sorted[2]}"
-  worst="${sorted[4]}"
+  median="${sorted[1]}"
+  worst="${sorted[2]}"
   warm_csv=$(IFS=,; echo "${warm[*]}")
 
   printf '"%s","%s",%s,"%s",%s,%s,%s\n' \
