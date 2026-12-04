@@ -54,8 +54,9 @@ CREATE TABLE reporting.dim_patient (
     registered_at   DATE
 );
 
--- Specialty on an encounter is taken from encounters.specialty_id.
--- It is not replaced with the provider's current specialty.
+-- Encounter specialty in reports comes from the specialty recorded on the encounter.
+-- Provider specialty remains a separate provider attribute and is not substituted for visit specialty.
+-- The source specialty copy is retained in fact_encounter.source_specialty_id by the alignment migration.
 CREATE TABLE reporting.dim_specialty (
     specialty_key   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     specialty_id    INTEGER NOT NULL UNIQUE,
@@ -142,7 +143,7 @@ CREATE TABLE reporting.dim_procedure (
 
 -- Grain: exactly one row per source encounter_id.
 -- Source IDs are retained even when a dimension lookup is unavailable.
--- Specialty is the encounter's recorded specialty, not provider specialty.
+-- specialty_id / specialty_key: visit specialty recorded on the encounter (ADR-002, F-07).
 CREATE TABLE reporting.fact_encounter (
     encounter_id           INTEGER PRIMARY KEY,
 

@@ -1,0 +1,2 @@
+permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.45/containers/json?filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Dresources%22%3Atrue%2C%22com.docker.compose.service%3Ddb%22%3Atrue%7D%7D": dial unix /var/run/docker.sock: connect: permission denied
+Refresh FAILED and was rolled back. The failure is recorded in reporting.refresh_run.

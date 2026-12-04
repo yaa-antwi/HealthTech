@@ -4,20 +4,22 @@
 
 The clinical database declares no links between its tables, and it holds repeated and empty values. I tested each problem against the four questions on the 138,688-row sample. Three problems change what Dr Mensah would act on: how a readmission is defined, the missing history of which department a provider worked in, and what "revenue" means. The rest move the numbers by about 1% or less, but the source cannot be fixed by us, so the reporting layer has to handle them at every refresh. I changed nothing in the clinical database. Timings at the scaled size are pending, because the scaling script has not been supplied yet.
 
+Since the initial audit, the reporting schema has been implemented and structurally strengthened. It now includes separate encounter and billing facts, canonical diagnosis and lineage structures, Type 2 provider history, readmission integrity constraints, and billing-specialty attribution controls. These are structural implementations only. The reporting tables remain unpopulated, so calculated reporting results and data-level behaviour have not yet been validated in the reporting layer.
+
 ## Reconciliation
 
-| Stage | Rows | Delta | Reason |
-|---|---|---|---|
-| Visits loaded from the sample files | 138,688 | n/a | Matches the load counts |
-| Q1 busy specialties: visits counted | 138,688 | 0 | Nothing dropped. 240 visits with no matching provider appear as "Unknown specialty" |
-| Q1 after removing duplicate visits | 138,427 | -261 | Exact copies of other visits (F-08) |
-| Q3 readmissions: discharges counted | 138,123 | -565 | Visits with no discharge date cannot count as discharges (F-01) |
-| Q3 returned within 30 days | 33,463 | n/a | 24.2% of discharges, under the brief's rule |
-| Q4 revenue: bills loaded | 136,612 | n/a | Charged 265,274,207.01, paid 183,612,932.65 |
-| Q4 after leaving out bills with no visit | 136,301 | -311 | Charged 636,177.56 less, paid unchanged (F-04) |
-| Q4 after also removing duplicate bills | 135,882 | -419 | Charged 263,767,914.62, paid 183,016,148.43. In total 730 bills and 1,506,292.39 charged are removed (F-04) |
-| Q2 diagnosis and procedure rows after the join | 237,018 | n/a | One row for every diagnosis and procedure pair inside a visit |
-| Q2 distinct visit and code pairs | 235,126 | -1,892 | Duplicate diagnosis rows (F-05) |
+| Stage                                          | Rows    | Delta  | Reason                                                                                                      |
+| ---------------------------------------------- | ------- | ------ | ----------------------------------------------------------------------------------------------------------- |
+| Visits loaded from the sample files            | 138,688 | n/a    | Matches the load counts                                                                                     |
+| Q1 busy specialties: visits counted            | 138,688 | 0      | Nothing dropped. 240 visits with no matching provider appear as "Unknown specialty"                         |
+| Q1 after removing duplicate visits             | 138,427 | -261   | Exact copies of other visits (F-08)                                                                         |
+| Q3 readmissions: discharges counted            | 138,123 | -565   | Visits with no discharge date cannot count as discharges (F-01)                                             |
+| Q3 returned within 30 days                     | 33,463  | n/a    | 24.2% of discharges, under the brief's rule                                                                 |
+| Q4 revenue: bills loaded                       | 136,612 | n/a    | Charged 265,274,207.01, paid 183,612,932.65                                                                 |
+| Q4 after leaving out bills with no visit       | 136,301 | -311   | Charged 636,177.56 less, paid unchanged (F-04)                                                              |
+| Q4 after also removing duplicate bills         | 135,882 | -419   | Charged 263,767,914.62, paid 183,016,148.43. In total 730 bills and 1,506,292.39 charged are removed (F-04) |
+| Q2 diagnosis and procedure rows after the join | 237,018 | n/a    | One row for every diagnosis and procedure pair inside a visit                                               |
+| Q2 distinct visit and code pairs               | 235,126 | -1,892 | Duplicate diagnosis rows (F-05)                                                                             |
 
 ## Findings, ranked by risk
 
@@ -87,8 +89,8 @@ The clinical database declares no links between its tables, and it holds repeate
 - **How I detected it:** Audit script 04 (including 4I), and tests 8B and 10D.
 - **Scale:** 1,397 of 138,448 visits (1.0%) disagree on specialty. 2,681 of 81,254 (3.3%) have a department name that differs from the visit's specialty.
 - **Effect on the client's number:** Using the other source changes 732 of 931 report cells, moves 727 visits net, and the biggest change in one cell is 12.
-- **What I did about it:** Planned, not built yet. Use the provider's record (decided), and keep the visit's own copy as a check column. Where visit and provider disagree and a department exists, the department agrees with the provider in 758 of 780 cases (97.2%).
-- **Residual risk:** 617 of the disagreements fall in the months with no department, so they cannot be tested. The provider record is current only. A doctor who changed specialty would carry the new one onto old visits. Who decides: Dr Mensah's team.
+- **What I did about it:** The reporting model uses the specialty recorded on the encounter as the attribution source. Provider specialty is retained separately and can be compared for data-quality investigation. The model does not replace encounter specialty with the provider's current specialty.
+- **Residual risk:** 617 of the disagreements fall in months with no department, so they cannot be tested using department evidence. The provider record represents current information and may not reflect historical specialty changes. Who decides: Dr Mensah's team.
 
 ### F-08: Duplicate visits - Severity: Low
 
@@ -128,29 +130,29 @@ The clinical database declares no links between its tables, and it holds repeate
 
 ## Looked wrong, is not wrong
 
-| Apparent problem | Why it looks wrong | Why it is actually fine |
-|---|---|---|
-| 5,293 visits cross a month end | They seem to be counted in two months | Each visit is counted once, in its admission month. Only a question about bed days would care |
-| 208 procedures have a different provider from their visit | It looks like several providers share one visit | In all 208 the visit's own provider is missing from the provider list. In the other 126,169 the provider is the same |
-| 240 groups share a name and date of birth | They look like duplicate patients | Shared details do not prove the same person |
-| Department names equal specialty names | It looks like the same fact stored twice | The 3 hospitals name their departments after the 12 specialties |
-| Hospital name repeated on all 33 department rows | It looks wasteful | Only 3 hospital names exist, and no report uses them |
-| Bill date equals the visit's start date for all 136,301 billed visits | It looks like a copied field | The month is the same under either choice, so Q4 gives the same answer |
-| 54,152 visits (39.0%) have no procedure | It looks like missing data | Every visit with a procedure also has a diagnosis. I have no evidence of a fault |
+| Apparent problem                                                      | Why it looks wrong                              | Why it is actually fine                                                                                              |
+| --------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 5,293 visits cross a month end                                        | They seem to be counted in two months           | Each visit is counted once, in its admission month. Only a question about bed days would care                        |
+| 208 procedures have a different provider from their visit             | It looks like several providers share one visit | In all 208 the visit's own provider is missing from the provider list. In the other 126,169 the provider is the same |
+| 240 groups share a name and date of birth                             | They look like duplicate patients               | Shared details do not prove the same person                                                                          |
+| Department names equal specialty names                                | It looks like the same fact stored twice        | The 3 hospitals name their departments after the 12 specialties                                                      |
+| Hospital name repeated on all 33 department rows                      | It looks wasteful                               | Only 3 hospital names exist, and no report uses them                                                                 |
+| Bill date equals the visit's start date for all 136,301 billed visits | It looks like a copied field                    | The month is the same under either choice, so Q4 gives the same answer                                               |
+| 54,152 visits (39.0%) have no procedure                               | It looks like missing data                      | Every visit with a procedure also has a diagnosis. I have no evidence of a fault                                     |
 
 ## Could not verify
 
-| Open question | Who can answer it |
-|---|---|
-| Which returns count as a readmission (deaths, planned returns) | Dr Mensah's clinical informatics team |
-| Whether the 565 visits with no discharge date are still in hospital or never closed | The owner of the clinical system |
-| Whether a provider who looks stable moved department before Jul 2025 | Staff records |
-| Which department the 29 providers who moved were in on a given date | Staff records |
-| Which of charged or paid is revenue, and why paid is about 69% in every status | Finance |
-| Whether the 419 pairs of bills are errors or genuine second bills | The billing team |
-| Whether the bill date is the real billing date | The billing team |
-| Why 2,806 visits (2.0%) have no bill | The billing team |
-| Whether the common diagnosis and procedure pairs mean anything clinically. Every pair shows 700 to 900 visits except breast cancer with chemotherapy at 1,619. The source records no link between a procedure and a diagnosis | Dr Mensah's clinical informatics team |
-| Whether patients who share a name and date of birth are the same person | Patient registration |
-| Whether the sample behaves like the full extract. Counts and percentages here are from 138,688 visits | Measured later, on the scaled data |
-| How long the four questions take at the scaled size | Measured later, once the scaling script is supplied |
+| Open question                                                                                                                                                                                                                 | Who can answer it                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Which returns count as a readmission (deaths, planned returns)                                                                                                                                                                | Dr Mensah's clinical informatics team               |
+| Whether the 565 visits with no discharge date are still in hospital or never closed                                                                                                                                           | The owner of the clinical system                    |
+| Whether a provider who looks stable moved department before Jul 2025                                                                                                                                                          | Staff records                                       |
+| Which department the 29 providers who moved were in on a given date                                                                                                                                                           | Staff records                                       |
+| Which of charged or paid is revenue, and why paid is about 69% in every status                                                                                                                                                | Finance                                             |
+| Whether the 419 pairs of bills are errors or genuine second bills                                                                                                                                                             | The billing team                                    |
+| Whether the bill date is the real billing date                                                                                                                                                                                | The billing team                                    |
+| Why 2,806 visits (2.0%) have no bill                                                                                                                                                                                          | The billing team                                    |
+| Whether the common diagnosis and procedure pairs mean anything clinically. Every pair shows 700 to 900 visits except breast cancer with chemotherapy at 1,619. The source records no link between a procedure and a diagnosis | Dr Mensah's clinical informatics team               |
+| Whether patients who share a name and date of birth are the same person                                                                                                                                                       | Patient registration                                |
+| Whether the sample behaves like the full extract. Counts and percentages here are from 138,688 visits                                                                                                                         | Measured later, on the scaled data                  |
+| How long the four questions take at the scaled size                                                                                                                                                                           | Measured later, once the scaling script is supplied |
