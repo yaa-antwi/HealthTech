@@ -122,10 +122,6 @@ measure_query() {
   echo
   echo "Measuring $label at $scale ($db)..."
 
-  echo "Restarting PostgreSQL for the post-restart cold run..."
-  sudo docker compose restart db >/dev/null
-  wait_for_database "$db"
-
   cold=$(run_query "$db" "$sql_file" \
     "$DETAILS/${scale}_${label}_cold.txt")
 
@@ -158,9 +154,17 @@ queries=(
   sql/benchmarks/after/q4_revenue_by_specialty_month.sql
 )
 
+echo "Restarting PostgreSQL for the default-scale cold cache measurement..."
+sudo docker compose restart db >/dev/null
+wait_for_database healthtech_default
+
 for query in "${queries[@]}"; do
   measure_query healthtech_default default "$query"
 done
+
+echo "Restarting PostgreSQL for the 3x-scale cold cache measurement..."
+sudo docker compose restart db >/dev/null
+wait_for_database healthtech_3x
 
 for query in "${queries[@]}"; do
   measure_query healthtech_3x 3x "$query"

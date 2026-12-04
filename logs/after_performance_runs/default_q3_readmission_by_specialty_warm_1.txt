@@ -1,0 +1,17 @@
+       specialty_name       | discharge_count | readmission_count | readmission_rate_percent | same_day_return_count | next_visit_before_discharge_count | strict_discharge_count | strict_readmission_count | strict_readmission_rate_percent 
+----------------------------+-----------------+-------------------+--------------------------+-----------------------+-----------------------------------+------------------------+--------------------------+---------------------------------
+ Cardiology                 |            9043 |              2110 |                     23.3 |                    86 |                                99 |                   8625 |                     1995 |                            23.1
+ Emergency Medicine         |           12004 |              2714 |                     22.6 |                   103 |                               139 |                  11409 |                     2576 |                            22.6
+ General Medicine           |           16206 |              3742 |                     23.1 |                   158 |                               182 |                  15410 |                     3531 |                            22.9
+ General Surgery            |            7467 |              1773 |                     23.7 |                    62 |                                70 |                   7098 |                     1684 |                            23.7
+ Nephrology                 |           12044 |              2686 |                     22.3 |                   119 |                               119 |                  11437 |                     2532 |                            22.1
+ Neurology                  |            9086 |              2046 |                     22.5 |                    79 |                                86 |                   8652 |                     1938 |                            22.4
+ Obstetrics and Gynaecology |            9713 |              2195 |                     22.6 |                    87 |                                92 |                   9241 |                     2084 |                            22.6
+ Oncology                   |           15430 |              4014 |                     26.0 |                   148 |                               120 |                  13856 |                     3169 |                            22.9
+ Orthopaedics               |           10585 |              2399 |                     22.7 |                    86 |                                96 |                  10045 |                     2271 |                            22.6
+ Paediatrics                |           13198 |              3053 |                     23.1 |                   117 |                               118 |                  12550 |                     2900 |                            23.1
+ Psychiatry                 |           11168 |              2528 |                     22.6 |                   111 |                               112 |                  10613 |                     2398 |                            22.6
+ Pulmonology                |           11918 |              2752 |                     23.1 |                   122 |                               118 |                  11324 |                     2627 |                            23.2
+(12 rows)
+
+Time: 2.519 ms
