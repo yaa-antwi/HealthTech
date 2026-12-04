@@ -1,74 +1,96 @@
 # ADR-005: Preserve provider department history using Type 2 records and evidence labels
 
-- **Status:** Accepted
-- **Date:** 2026-12-03
-- **Decision owner:** Data Engineering Consultant
+**Status:** Accepted  
+**Date:** 2026-12-03
 
 ## Context
 
-Compliance requires historical reports to show a provider's department at the time of care, not simply their current department.
+Compliance requires historical reports to reflect the department responsible for care at the time of the encounter.
 
-The source stores current provider department and specialty but has no complete history of changes. Department on encounters is missing before July 2025.
+The source stores current provider department and specialty, not complete historical assignments. Department information is missing from 57,434 of 138,688 encounters, covering September 2024 to June 2025.
 
-What the sample shows:
+Of 318 providers, 289 appear in one department and 29 appear in multiple departments.
 
-- 57,434 of 138,688 encounters (41.4%) have no department, all between September 2024 and June 2025.
-- 29 of 318 providers appear in two departments. Most of these providers change departments multiple times.
-- 52,035 missing-department encounters belong to 289 providers who show one department throughout the recorded months. Another 5,307 belong to the 29 providers who moved.
-- In the back-test, carrying the earliest known department backwards was correct for all 52,376 tested encounters belonging to providers who stayed in one department. For providers who moved, it was correct for only 61.4%.
-- The back-test cannot prove that a provider who stayed in one department never moved before the observation period.
-- Hire dates do not establish historical assignments because all providers were hired before the extract begins.
+Among encounters with missing department information, 52,035 involve providers seen in one department, while 5,307 involve providers seen in multiple departments.
+
+Back-testing showed that carrying the earliest known department backwards was correct for the tested encounters involving providers who stayed in one observed department. For providers who moved departments, the approach was only 61.4% accurate.
+
+The source does not prove that a provider never changed department before the observed period. Hire dates do not establish historical department assignments.
 
 ## Decision
 
-I will use a Type 2 provider table, with a separate row for each recorded version of a provider's department and specialty attributes.
+Use Type 2 records in `dim_provider`, with a separate row for each recorded provider version.
 
-Each version will have a surrogate key, start date, end date and current flag. Encounters will link to the provider version valid on their encounter date.
+Each version has a surrogate key, provider ID, validity dates and a current-version indicator. Provider versions reference the relevant specialty and department dimensions.
 
-For department history:
+Use these department evidence labels:
 
-- Use recorded department values where available.
-- For the 289 providers who show one department throughout the recorded period, carry their earliest known department back to the start of the extract and label it **inferred**.
-- For providers who moved, leave their department before July 2025 as **unknown**.
-- Providers missing from the provider list also remain unknown.
+- **Recorded:** Department is supported by source encounter or provider evidence.
+- **Inferred:** Department is carried backwards for providers observed in only one department.
+- **Unknown:** Department cannot be established reliably.
 
-Every department assignment will carry a status of `recorded`, `inferred` or `unknown`.
+For the 289 providers observed in one department, carry the earliest known department back to the start of the extract and label it inferred.
 
-Provider specialty remains separate from the specialty recorded on the encounter, as established in ADR-002. The available evidence does not establish historical specialty changes, so I will not invent historical specialty assignments.
+For the 29 providers observed in multiple departments, leave department attribution before July 2025 unknown. Providers missing from the provider list also remain unknown.
 
-A changed department or specialty will create a new Type 2 version when the change is observed. A corrected provider name will be overwritten as a Type 1 attribute.
+Provider specialty remains separate from encounter specialty. Do not invent historical specialty changes where the source provides no evidence.
+
+A changed department or specialty creates a new provider version when the change is observed. Corrected provider names can be updated without creating a new historical version.
+
+Provider validity periods use inclusive `valid_from` and exclusive `valid_to` dates. A NULL `valid_to` represents an open-ended current version. A database constraint prevents overlapping validity periods for the same provider while allowing consecutive versions.
 
 ## Alternatives considered
 
-### Alternative A: overwrite the department (Type 1)
+### Alternative A: Type 1 updates
 
-- **How it would work:** Keep one row per provider and update the department when it changes.
-- **Why it is attractive:** Simple, with fewer rows and joins.
-- **Why rejected:** Past reports would silently show the provider's latest department instead of their historical department.
+**How it would work:** Keep one provider row and overwrite department and specialty when they change.
 
-### Alternative B: use the current department for every past encounter
+**Why attractive:** Simple to maintain and uses fewer rows.
 
-- **How it would work:** Fill all missing department values using the provider's current department.
-- **Why it is attractive:** Produces a complete-looking history.
-- **Why rejected:** For providers who moved, the back-test was correct for only 33.1% of encounters. It would present unreliable history as fact.
+**Why rejected:** Earlier reports would show current attributes rather than the attributes applicable at the time of care.
 
-### Alternative C: leave every missing department unknown
+### Alternative B: Use the provider's current department for all encounters
 
-- **How it would work:** Do not infer any historical department.
-- **Why it is attractive:** Avoids making unsupported assumptions.
-- **Why rejected:** The back-test supports a cautious inference for providers who show one department throughout the recorded period. Those assignments can be retained as inferred rather than treated as confirmed facts.
+**How it would work:** Assign the current provider department to every historical encounter.
+
+**Why attractive:** Fills many missing department values.
+
+**Why rejected:** Providers who moved departments would be attributed incorrectly.
+
+### Alternative C: Leave every missing department unknown
+
+**How it would work:** Never infer a department where the encounter does not contain one.
+
+**Why attractive:** Avoids making unsupported assignments.
+
+**Why rejected:** It discards useful evidence for providers observed in only one department, where the back-test supports a cautious inference.
 
 ## Consequences
 
-- **What this buys:** Historical department reporting, with recorded, inferred and unknown assignments clearly distinguished.
-- **What this costs:** More provider rows and a date-based lookup when loading encounters. The history before July 2025 is partly inferred or unknown.
-- **What it costs the client if I am wrong:** Some inferred departments may be incorrect if a provider moved before the recorded evidence begins. Compliance must be told that no source history exists before September 2024.
-- **What would make me revisit this:** Staff records become available, the source begins recording department history, or scaled testing shows the date-based lookup needs optimisation.
+### What this buys
+
+- Historical provider department reporting using versioned records.
+- Clear separation between recorded, inferred and unknown assignments.
+- More useful historical attribution for providers observed in one department.
+- Protection against overlapping provider validity periods.
+
+### What this costs
+
+- Type 2 history creates additional provider rows.
+- Reports must select the provider version valid on the encounter date.
+- Some historical department assignments remain inferred or unknown.
+- The source cannot establish complete department history before the observed period.
+
+### What it costs the client if I am wrong
+
+Incorrect inferred assignments could misrepresent historical departmental activity. Treating unknown assignments as recorded would overstate the reliability of the source.
+
+### What would make me revisit this
+
+Reliable staff assignment history, improved source records, or evidence that the inference rules produce incorrect historical attribution.
 
 ## What this survives
 
-- Reports by department, specialty or hospital using the appropriate historical attribution.
-- Questions about a provider's department on a particular date.
-- Reports that separate recorded, inferred and unknown assignments.
+The design supports historical reporting by provider, department, specialty and hospital while identifying the evidence behind department attribution.
 
-It does not establish provider department history before September 2024 or exact historical move dates. Those require additional evidence.
+It does not claim to establish exact department history before the source provides reliable evidence, or invent historical specialty changes.

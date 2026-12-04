@@ -1,70 +1,87 @@
-# ADR-002: Keep provider attributes in a versioned wide table and use one calendar table
+# ADR-002: Keep provider attributes in a versioned dimension and use one calendar dimension
 
-- **Status:** Accepted
-- **Date:** 2026-12-03
-- **Decision owner:** Data Engineering Consultant
+**Status:** Accepted  
+**Date:** 2026-12-03
 
 ## Context
 
-The reporting layer must balance easier reporting against the risks of copying descriptive data.
+The source contains 12 specialties, 33 departments across 3 hospitals, and 318 providers.
 
-The source contains:
+Names can look alike while representing different entities. Hospital names also repeat across department records.
 
-- 12 specialties, 33 departments across 3 hospitals and 318 providers.
-- Department and specialty names can look alike, but represent different concepts.
-- Hospital names repeat across department records.
-- Q1, Q3 and Q4 group by encounter-level specialty. Q1 also groups by month.
-- Provider and encounter specialty disagree in 1,397 of 138,448 visits (1.0%).
-- Department attribution has 3,649 disagreements, and 57,434 of 138,688 encounters have no recorded department.
-- Provider records contain current department, not reliable historical assignments.
-- Patient details and diagnosis/procedure descriptions are not needed for the four current questions.
-- Data grows by approximately 20% annually.
+Q1, Q3 and Q4 require reporting by encounter-level specialty and month. Provider specialty and encounter specialty disagree in 1,397 of 138,448 visits (1.0%). Department attribution has 3,649 disagreements, while 57,434 of 138,688 encounters have no department.
+
+Provider records contain current department information, not reliable historical assignments. The data is expected to grow by 20% annually.
 
 ## Decision
 
-I will create a wide, versioned provider table containing provider, specialty, department and hospital attributes. It will have one row per provider per recorded period, following the history and confidence rules in ADR-005.
+Use a versioned `dim_provider` table to preserve provider attributes over time. Each provider version has a surrogate key and references `dim_specialty` and `dim_department`. Hospital attributes are held in `dim_department`.
 
-Provider specialty will remain separate from encounter specialty. Q1, Q3 and Q4 will use the specialty recorded on the encounter. Department and hospital attribution through the provider table will retain the recorded, inferred or unknown status defined in ADR-005. Encounter department remains separate evidence.
+This is a snowflaked dimension structure rather than one fully wide provider table.
 
-I will use one calendar table with one row per day. Admission dates and billing dates will use it in separate date roles, preserving their different meanings.
+Provider department history and its evidence labels follow ADR-005.
 
-Patient details and diagnosis/procedure descriptions will remain in separate tables because the current questions do not require them on the encounter table.
+Keep provider specialty separate from encounter specialty. Q1, Q3 and Q4 use the specialty recorded on the encounter.
 
-Reporting tables will be rebuilt transactionally. Provider-history records captured under ADR-005 must be retained as rebuild inputs, not recreated from the source's current-only department values.
+Use one `dim_date` table with one row per calendar date. Facts reference it through their relevant date roles, such as admission date and billing date.
+
+Keep patient details and diagnosis and procedure descriptions in their respective dimensions.
+
+Reporting structures are designed for full rebuilds. Provider history captured under ADR-005 must be preserved as rebuild input rather than recreated from the current-only source.
 
 ## Alternatives considered
 
-### Alternative A: fully normalised reporting layer
+### Alternative A: Fully normalised reporting dimensions
 
-- **How it would work:** Keep provider, specialty, department and hospital in separate tables.
-- **Why it is attractive:** Avoids duplicated descriptive values.
-- **Why rejected:** Provider-based reports require several joins. The wide provider table simplifies these queries while keeping encounter-level specialty separate.
+**How it would work:** Keep provider, specialty, department and hospital attributes in separate related tables.
 
-### Alternative B: copy all descriptive information onto every encounter
+**Why attractive:** Reduces repeated descriptive values.
 
-- **How it would work:** Add provider, department, hospital and patient details to each encounter row.
-- **Why it is attractive:** Reduces reporting joins.
-- **Why rejected:** Repeats values, increases maintenance as data grows, mixes provider and encounter attributes, and copies patient details not needed by the four questions.
+**Why rejected:** The reporting model would require more joins for common provider, department and hospital reports.
 
-### Alternative C: update only changed source rows
+### Alternative B: Copy all descriptive attributes onto each encounter
 
-- **How it would work:** Identify and refresh only source records that have changed.
-- **Why it is attractive:** Reduces refresh work as the dataset grows.
-- **Why rejected:** The source has no reliable creation or modification timestamps. Event dates cannot safely identify descriptive changes. The current design uses full rebuilds while preserving provider history separately.
+**How it would work:** Store provider, specialty, department and hospital descriptions directly in the encounter fact.
+
+**Why attractive:** Makes reporting queries simpler.
+
+**Why rejected:** Repeats descriptive values across encounters and mixes encounter facts with provider attributes.
+
+### Alternative C: Update only changed source rows
+
+**How it would work:** Identify and update only records that changed since the previous refresh.
+
+**Why attractive:** Could reduce rebuild time.
+
+**Why rejected:** The source has no reliable creation or modification timestamps to identify every change.
 
 ## Consequences
 
-- **What this buys:** Easier provider, department and hospital reporting; historical provider versions; consistent calendar definitions; and preserved encounter-level specialty attribution.
-- **What this costs:** Duplicated descriptive values, additional provider-history rows, date-based lookups and longer full rebuilds as data grows. Inferred and unknown history must remain clearly labelled. Performance will be measured at factor 4 and factor 12 against the original source and the source with indexes only.
-- **What it costs the client if I am wrong:** Incorrect provider history could misattribute encounters to departments or hospitals. Using provider specialty instead of encounter specialty could change reported specialty distributions. Copy drift could also produce outdated values. Transactional rebuilds and ADR-004 refresh controls reduce these risks.
-- **What would make me revisit this:** A full rebuild becomes too slow at scale; a fifth question regularly needs patient attributes; indexes-only testing meets the latency target; or the clinical owner confirms a different authoritative source for specialty or department attribution.
+### What this buys
+
+- Provider reporting by provider, department and hospital.
+- Historical provider versions through Type 2 records.
+- Consistent calendar grouping across reporting facts.
+- Encounter-based specialty reporting without substituting current provider specialty.
+- The ability to add age and sex reporting through the patient dimension.
+
+### What this costs
+
+- Some descriptive values are stored separately and require joins.
+- Provider history creates additional dimension rows.
+- Full rebuilds can take longer.
+- Department history may be inferred or unknown where source evidence is incomplete.
+
+### What it costs the client if I am wrong
+
+Incorrect historical department attribution could misrepresent where care was delivered. Treating current provider specialty as encounter specialty could also produce incorrect specialty reports.
+
+### What would make me revisit this
+
+Reliable historical provider records, source change timestamps, or reporting performance problems that justify changing the dimension structure.
 
 ## What this survives
 
-- New provider-based reports by hospital, department or provider specialty.
-- New calendar groupings using the shared date dimension.
-- Patient age-band or sex analysis through an additional patient-table join.
-- Comparisons between provider and encounter specialty.
-- Department changes observed in later refreshes, provided captured history is retained.
+The design supports reporting by provider, department, hospital, specialty and calendar period. Patient age and sex can be added through the patient dimension.
 
-It does not establish historical department assignments where the source and available evidence provide no reliable information.
+It does not invent historical department assignments where evidence is unavailable or establish historical specialty changes that the source does not record.

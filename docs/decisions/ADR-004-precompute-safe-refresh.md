@@ -1,79 +1,100 @@
 # ADR-004: Pre-compute reporting data and serialize full refreshes transactionally
 
-- **Status:** Accepted
-- **Date:** 2026-12-03
-- **Decision owner:** Data Engineering Consultant
+**Status:** Accepted  
+**Date:** 2026-12-03
 
 ## Context
 
-The HealthTech reporting database must answer four recurring analytical questions without placing reporting workloads on the clinical source database.
+The clinical source contains approximately 500,000 encounters over two years and is expected to grow by 20% annually.
 
-Running complex analytical queries directly against the source data each time a report is requested would repeat expensive calculations. The reporting layer should therefore store prepared reporting data that can be queried efficiently.
+Analytical queries against the clinical source can take more than an hour and risk affecting access to the bedside system. The reporting layer must therefore protect the clinical source from analytical workloads.
 
-The reporting data must also be refreshed when new source data is available. Two refresh requests could arrive at the same time. If both run concurrently, they could interfere with each other or leave the reporting database in an inconsistent state.
+The source has no reliable creation or modification timestamps. Event dates do not indicate when records were changed. New encounters can also change earlier readmission classifications.
 
-The source schema does not contain reliable record-creation or record-modification timestamps. Dates such as `admission_date`, `discharge_date`, `diagnosed_at`, `performed_at` and `billed_at` describe clinical or business events, not when records were added or changed. A dependable source-change watermark therefore cannot be established from the supplied schema.
-
-The readmission reporting calculation also depends on encounters that occurred after an earlier encounter. A later encounter can change the earlier encounter's classification. Refreshing only newly added encounters would therefore risk leaving previous results incorrect.
+Concurrent refreshes could interfere with one another if they run at the same time.
 
 ## Decision
 
-Pre-compute and store the reporting data in the separate reporting database.
+Use one PostgreSQL database, `healthtech`, with two schemas:
 
-Use a full rebuild from the available clinical source data whenever a refresh is requested. Do not use a source timestamp watermark or assume that the available event dates indicate when source records were changed.
+- `clinical`: the protected source data.
+- `reporting`: the analytical reporting structures.
 
-Serialize refresh requests using a control row in the reporting database and PostgreSQL row locking with `SELECT ... FOR UPDATE`.
+The clinical schema must never be modified by reporting operations.
 
-The refresh process will:
+Reporting data will be pre-computed rather than queried directly from the clinical source for every report.
 
-1. Begin a transaction and obtain the refresh-control row lock.
-2. Wait if another refresh currently holds that lock.
-3. After obtaining the lock, check the previous refresh outcome.
-4. Run its own full rebuild if this refresh request still needs to be processed. A previous successful refresh does not, by itself, prove that this independent request can be skipped because the source has no reliable change watermark.
-5. Replace the reporting data within the transaction.
-6. Record successful completion in the same transaction as the reporting-data changes.
-7. Commit the reporting-data changes and success record together.
+The intended refresh design is a full rebuild because the source does not provide reliable change timestamps. Refreshes must be serialised using a control row locked with `SELECT ... FOR UPDATE`.
 
-If the refresh fails before commit, roll back the transaction. This prevents partially rebuilt reporting data from replacing the last successfully committed reporting version.
+The intended process is:
 
-Failure details must be recorded separately after the failed transaction has rolled back. A failure record written only inside the failed transaction would also be rolled back.
+1. Start a transaction and acquire the refresh lock.
+2. Check the previous refresh outcome.
+3. Perform the full reporting rebuild.
+4. Record success in the same transaction as the reporting changes.
+5. Commit the reporting changes and success record together.
 
-For readmission reporting, recalculate classifications across the complete available encounter history during each full rebuild. The agreed reporting definition is whether the patient's next encounter begins 1–30 calendar days after the previous encounter's discharge date. Same-day returns are excluded. The source data does not identify whether a return was planned or unplanned, so the report must not describe every qualifying return as an unplanned clinical readmission.
+If the rebuild fails, roll back the reporting changes and record the failure separately after rollback.
 
-A future incremental-refresh design must include a reliable way to detect source changes and revisit earlier encounters whose readmission classifications may have been affected by later encounters.
+Readmission reporting uses the next encounter for the same patient, beginning 1–30 calendar days after the previous encounter's discharge. Same-day returns are excluded. The source cannot distinguish planned from unplanned returns, so reports must not label all qualifying returns as unplanned.
+
+Readmission classifications must be recalculated across the relevant history because later encounters can change earlier classifications.
+
+The refresh-control and refresh-run tables are implemented as metadata structures. The transactional refresh process remains to be built.
 
 ## Alternatives considered
 
-### Alternative A: Incremental refresh using source timestamps
+### Alternative A: Incremental refresh using timestamps
 
-- **How it would work:** Identify records added or changed since the previous refresh using source creation or modification timestamps. Process only those records and the reporting results affected by them.
-- **Why it is attractive:** It could reduce the amount of data processed during each refresh as the dataset grows.
-- **Why rejected:** The supplied clinical schema has no reliable record-creation or record-modification timestamps. The available clinical event dates cannot safely identify when a record was inserted or changed. Adding tracking columns or triggers would also violate the requirement not to modify the clinical source database.
+**How it would work:** Process only source records created or changed since the previous refresh.
 
-### Alternative B: Run refreshes without database-enforced serialization
+**Why attractive:** Could reduce refresh time.
 
-- **How it would work:** Allow scheduled jobs or analysts to run refreshes independently, relying on instructions to prevent overlapping execution.
-- **Why it is attractive:** It requires less database coordination and is simpler to implement initially.
-- **Why rejected:** Instructions alone cannot prevent two refresh requests from running concurrently. Concurrent rebuilds could interfere with reporting data and produce inconsistent results. A database row lock provides an enforceable control.
+**Why rejected:** The source has no reliable modification timestamps. Event dates cannot safely identify changed records.
 
-### Alternative C: Calculate reports directly from source data when requested
+### Alternative B: Allow refreshes to run concurrently
 
-- **How it would work:** Run the analytical queries against the clinical source tables whenever a report is requested, without storing prepared reporting results.
-- **Why it is attractive:** It avoids maintaining a separate set of prepared reporting data and a refresh process.
-- **Why rejected:** It repeats expensive calculations and places reporting workloads on the clinical database. This does not address the original performance and workload problem that led to the separate reporting-layer requirement.
+**How it would work:** Permit multiple refresh requests to rebuild reporting data independently.
+
+**Why attractive:** Avoids waiting for another refresh to finish.
+
+**Why rejected:** Concurrent rebuilds could conflict or leave inconsistent reporting results.
+
+### Alternative C: Query the clinical source on demand
+
+**How it would work:** Run analytical queries directly against the source whenever reports are requested.
+
+**Why attractive:** Avoids maintaining pre-computed reporting data.
+
+**Why rejected:** Reintroduces the workload and availability risk the reporting layer is intended to prevent.
 
 ## Consequences
 
-- **What this buys:** Reporting queries use prepared data rather than repeatedly calculating results from the clinical source. Full rebuilds avoid dependence on unavailable source-change timestamps. Row locking prevents two refresh transactions from rebuilding the reporting data concurrently. Transactional replacement protects the last successfully committed reporting version if a rebuild fails. Recalculating the complete encounter history keeps readmission classifications consistent with the available data.
+### What this buys
 
-- **What this costs:** Each refresh processes the available source history rather than only changed records. Refresh duration and resource usage may increase as the dataset grows. Refresh requests must wait when another refresh holds the control-row lock. The implementation must also record failures separately from the transaction that performs the rebuild.
+- Analytical reporting is separated from the protected clinical schema.
+- Refreshes cannot overwrite one another when the planned locking process is implemented.
+- Reporting changes and successful completion records are committed together.
+- Failed rebuilds can roll back without replacing the last committed reporting data.
+- Readmission classifications can account for later encounters.
 
-- **What it costs the client if I am wrong:** If the full rebuild is too slow or resource-intensive, reporting data may become outdated while refreshes run. If refresh serialization or transactional replacement is implemented incorrectly, users could experience inconsistent reporting results or lose access to the last successful reporting version. If the readmission definition does not reflect the client's intended clinical measure, the resulting reports could misrepresent return visits.
+### What this costs
 
-- **What would make me revisit this:** Revisit the full-rebuild approach if measured refresh duration or resource consumption becomes unacceptable as data volume grows. Revisit incremental refresh if a reliable source-change capture mechanism becomes available without modifying the protected clinical database. Revisit the readmission definition if the clinical data owner provides an agreed definition that distinguishes planned and unplanned returns or specifies a different measurement rule.
+- Full rebuilds can take longer as data grows.
+- Refreshes must wait when another refresh holds the lock.
+- Historical readmission classifications need recalculation.
+- The refresh process requires transactional and failure-handling logic.
+
+### What it costs the client if I am wrong
+
+An incorrect refresh design could expose inconsistent reports or replace valid reporting data with an incomplete rebuild. An incorrect readmission definition could misrepresent return visits.
+
+### What would make me revisit this
+
+Refresh performance becoming unacceptable, reliable source change tracking becoming available, or the clinical owner changing the readmission definition.
 
 ## What this survives
 
-This design supports the current supplied HealthTech dataset and the expected need to rebuild reporting data as the source dataset grows. It handles two refresh requests arriving concurrently by making the second request wait for the first transaction to finish. It protects the previous committed reporting data when a refresh transaction fails before commit.
+The design supports full reporting rebuilds, serialised refreshes and recalculation of historical readmission classifications.
 
-It does not provide incremental refresh, guarantee that refreshes will remain fast as the dataset grows, or distinguish planned from unplanned readmissions. Those requirements would need further evidence and a new design decision.
+It does not support incremental refreshes without reliable change tracking. It also cannot distinguish planned from unplanned returns using the available source data.
