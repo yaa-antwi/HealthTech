@@ -92,40 +92,47 @@ The number of runs and test conditions must be recorded so that the measurements
 
 ### Data preparation evidence
 
-| Scenario         |        Encounters |          Patients |   Billing records | Status                                                |
-| ---------------- | ----------------: | ----------------: | ----------------: | ----------------------------------------------------- |
-| Original dataset |           138,688 |            40,520 |           136,612 | Loaded                                                |
-| Factor 4         |           554,752 |           162,080 |           546,448 | Loaded into test database                             |
-| Factor 12        | Not recorded here | Not recorded here | Not recorded here | Dataset checks passed; performance test not confirmed |
+| Scenario         |    Encounters |      Patients | Billing records | Status                                             |
+| ---------------- | ------------: | ------------: | --------------: | -------------------------------------------------- |
+| Original dataset |       138,688 |        40,520 |         136,612 | Loaded                                             |
+| Factor 4         |       554,752 |       162,080 |         546,448 | Loaded into `healthtech_default`                   |
+| Factor 12        | Not confirmed | Not confirmed |   Not confirmed | Required dataset not verified in the test database |
 
-### Query performance
+The database named `healthtech_3x` contained 138,688 clinical encounters, which is the original data volume. It did not contain the required factor 12 dataset.
 
-The following measurements are still required. No completed query timings are available yet.
+### Reporting-layer query performance: factor 4
 
-| Scenario                                 | Runs         | Median warm  | Cold run     | Target met?     |
-| ---------------------------------------- | ------------ | ------------ | ------------ | --------------- |
-| Question 1: Clinical database, factor 4  | Not measured | Not measured | Not measured | Not established |
-| Question 1: Reporting layer, factor 4    | Not measured | Not measured | Not measured | Not established |
-| Question 2: Clinical database, factor 4  | Not measured | Not measured | Not measured | Not established |
-| Question 2: Reporting layer, factor 4    | Not measured | Not measured | Not measured | Not established |
-| Question 3: Clinical database, factor 4  | Not measured | Not measured | Not measured | Not established |
-| Question 3: Reporting layer, factor 4    | Not measured | Not measured | Not measured | Not established |
-| Question 4: Clinical database, factor 4  | Not measured | Not measured | Not measured | Not established |
-| Question 4: Reporting layer, factor 4    | Not measured | Not measured | Not measured | Not established |
-| Question 1: Clinical database, factor 12 | Not measured | Not measured | Not measured | Not established |
-| Question 1: Reporting layer, factor 12   | Not measured | Not measured | Not measured | Not established |
-| Question 2: Clinical database, factor 12 | Not measured | Not measured | Not measured | Not established |
-| Question 2: Reporting layer, factor 12   | Not measured | Not measured | Not measured | Not established |
-| Question 3: Clinical database, factor 12 | Not measured | Not measured | Not measured | Not established |
-| Question 3: Reporting layer, factor 12   | Not measured | Not measured | Not measured | Not established |
-| Question 4: Clinical database, factor 12 | Not measured | Not measured | Not measured | Not established |
-| Question 4: Reporting layer, factor 12   | Not measured | Not measured | Not measured | Not established |
+The factor 4 database contained 554,752 clinical encounters. The reporting fact table contained 138,427 encounters.
+
+Each report was measured once under cold-cache conditions and three times under warm-cache conditions.
+
+| Question                                                                 | Cold run (ms) | Warm run 1 (ms) | Warm run 2 (ms) | Warm run 3 (ms) | Median warm (ms) |
+| ------------------------------------------------------------------------ | ------------: | --------------: | --------------: | --------------: | ---------------: |
+| Q1: Monthly encounters and distinct patients by specialty and visit type |         6.611 |           4.304 |           4.549 |           3.431 |            4.304 |
+| Q2: Diagnosis-and-procedure combinations                                 |         6.065 |           6.561 |           5.616 |           6.617 |            6.561 |
+| Q3: Readmissions by specialty                                            |         2.111 |           2.929 |           2.896 |           2.507 |            2.896 |
+| Q4: Revenue by specialty and month                                       |         3.422 |           3.189 |           2.978 |           3.431 |            3.189 |
+
+### Additional measurements from the incorrectly labelled 3x database
+
+The script completed all four measurements against `healthtech_3x`. However, subsequent checks showed that this database contained only 138,688 clinical encounters, not the required factor 12 data.
+
+These measurements are retained for transparency but cannot be used as factor 12 results.
+
+| Question                                                                 | Cold run (ms) | Warm run 1 (ms) | Warm run 2 (ms) | Warm run 3 (ms) | Median warm (ms) |
+| ------------------------------------------------------------------------ | ------------: | --------------: | --------------: | --------------: | ---------------: |
+| Q1: Monthly encounters and distinct patients by specialty and visit type |         6.358 |           4.377 |           3.951 |           4.586 |            4.377 |
+| Q2: Diagnosis-and-procedure combinations                                 |         6.692 |           6.258 |           6.351 |           5.388 |            6.258 |
+| Q3: Readmissions by specialty                                            |         2.416 |           2.317 |           2.338 |           2.583 |            2.338 |
+| Q4: Revenue by specialty and month                                       |         3.357 |           3.781 |           3.169 |           3.391 |            3.391 |
 
 ### Reporting refresh and resource use
 
-The factor 4 reporting refresh was started but did not finish within the available testing time.
+The earlier factor 4 refresh attempt was observed running but did not finish within the available testing time. A later check found that the reporting fact table contained 138,427 encounters in both test databases.
 
-One resource observation was captured while it was running:
+The completed query measurement script reused the existing reporting data. It did not record a new reporting refresh duration.
+
+One resource observation was captured during the earlier unfinished refresh:
 
 | Measurement           | Observed value |
 | --------------------- | -------------: |
@@ -142,27 +149,27 @@ These figures describe database activity during an unfinished refresh. They do n
 
 The comparison must use the same question, dataset size and test conditions.
 
-| Query / stage                                   | Before: clinical database | After: reporting layer    | Change        |
-| ----------------------------------------------- | ------------------------- | ------------------------- | ------------- |
-| Monthly encounters, factor 4                    | Not measured              | Not measured              | Not available |
-| Diagnosis-and-procedure combinations, factor 4  | Not measured              | Not measured              | Not available |
-| Readmission rates, factor 4                     | Not measured              | Not measured              | Not available |
-| Revenue by specialty and month, factor 4        | Not measured              | Not measured              | Not available |
-| Monthly encounters, factor 12                   | Not measured              | Not measured              | Not available |
-| Diagnosis-and-procedure combinations, factor 12 | Not measured              | Not measured              | Not available |
-| Readmission rates, factor 12                    | Not measured              | Not measured              | Not available |
-| Revenue by specialty and month, factor 12       | Not measured              | Not measured              | Not available |
-| Reporting refresh, factor 4                     | Not applicable            | Started but not completed | Not available |
-| Reporting refresh, factor 12                    | Not applicable            | Not measured              | Not available |
+| Query / stage                                   | Before: clinical database | After: reporting layer       | Change        |
+| ----------------------------------------------- | ------------------------- | ---------------------------- | ------------- |
+| Monthly encounters, factor 4                    | Not measured              | 4.304 ms median warm         | Not available |
+| Diagnosis-and-procedure combinations, factor 4  | Not measured              | 6.561 ms median warm         | Not available |
+| Readmission rates, factor 4                     | Not measured              | 2.896 ms median warm         | Not available |
+| Revenue by specialty and month, factor 4        | Not measured              | 3.189 ms median warm         | Not available |
+| Monthly encounters, factor 12                   | Not measured              | Not measured                 | Not available |
+| Diagnosis-and-procedure combinations, factor 12 | Not measured              | Not measured                 | Not available |
+| Readmission rates, factor 12                    | Not measured              | Not measured                 | Not available |
+| Revenue by specialty and month, factor 12       | Not measured              | Not measured                 | Not available |
+| Reporting refresh, factor 4                     | Not applicable            | Completion time not recorded | Not available |
+| Reporting refresh, factor 12                    | Not applicable            | Not measured                 | Not available |
 
 ## Caveats
 
-- The factor 4 dataset was successfully loaded into the test database, but its reporting refresh did not finish within the available testing time.
-- The factor 12 dataset passed its data checks, but its database loading, reporting refresh and query performance have not been confirmed.
+- The factor 4 dataset was successfully loaded into `healthtech_default`, with 554,752 clinical encounters.
+- All four reporting-layer queries were measured at factor 4, with one cold run and three warm runs per query.
+- The script also completed four measurements against `healthtech_3x`, but that database contained only the original 138,688 encounters. These are not valid factor 12 measurements.
 - The original clinical database query timings have not yet been recorded at either required test size.
-- The reporting-layer query timings have not yet been recorded.
-- No median warm-run or cold-run query results are available.
+- The reporting refresh duration has not been recorded as a completed measurement.
 - The resource figures are a single observation during an unfinished refresh, not a completed performance measurement.
 - Concurrent-user performance has not yet been established.
 - The brief requires the clinical database to remain untouched. This must be verified through the test setup and evidence, not assumed from query timings.
-- No conclusion can yet be made that the reporting layer meets the performance expectations.
+- No conclusion can yet be made that the reporting layer is faster than the clinical database or that it meets the performance expectations at factor 12.

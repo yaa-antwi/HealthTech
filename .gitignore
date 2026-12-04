@@ -12,6 +12,8 @@ __pycache__/
 *.csv
 *.parquet
 *.xlsx
+*.txt
+*.txt.
 # Allow small synthetic test data
 !data/sample/**
 # Jupyter
