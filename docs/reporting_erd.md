@@ -1,4 +1,4 @@
-# Reporting layer ERD (schema `reporting`, same database as `clinical`)
+# Reporting Layer ERD (schema `reporting`, same database as `clinical`)
 
 ## 1. Architecture and refresh behaviour
 
@@ -21,13 +21,13 @@ The refresh process handles the reporting objects differently:
 | `dim_provider`           | Provider history maintained incrementally                             |
 | `dim_diagnosis`          | Existing diagnosis descriptions updated; new canonical codes inserted |
 | `dim_procedure`          | Missing procedure code and description combinations inserted          |
-| `fact_encounter`         | Cleared and rebuilt                                                   |
-| `fact_billing`           | Cleared and rebuilt                                                   |
-| `bridge_diagnosis`       | Cleared and rebuilt                                                   |
-| `bridge_procedure`       | Cleared and rebuilt                                                   |
-| `diagnosis_lineage`      | Cleared and rebuilt                                                   |
-| Five summary tables      | Cleared and rebuilt                                                   |
-| `refresh_reconciliation` | Cleared and rebuilt                                                   |
+| `fact_encounter`         | Rebuilt during refresh                                                |
+| `fact_billing`           | Rebuilt during refresh                                                |
+| `bridge_diagnosis`       | Rebuilt during refresh                                                |
+| `bridge_procedure`       | Rebuilt during refresh                                                |
+| `diagnosis_lineage`      | Rebuilt during refresh                                                |
+| Five summary tables      | Rebuilt during refresh                                                |
+| `refresh_reconciliation` | Rebuilt during refresh                                                |
 
 **Important provider-history distinction:** `dim_provider` uses `provider_version_key` as its primary key. When a provider's specialty or department changes, the previous version is closed and a new version is inserted. This preserves reporting history that cannot be fully reconstructed from the current clinical source.
 
@@ -35,7 +35,19 @@ Provider descriptive attributes such as name, NPI, active status and hire date a
 
 ## 2. Core reporting model
 
-The following ERD represents the physical reporting tables and their declared foreign-key relationships.
+The following ERD represents the physical reporting tables, their primary keys, foreign keys and declared unique constraints.
+
+### Key notation
+
+- `PK`: Primary key.
+- `FK`: Foreign key.
+- `UK`: Unique constraint.
+- `_sk`: Surrogate key.
+- Source identifiers retain their original names and are used to trace reporting records back to clinical source records.
+
+The `_sk` suffix is an ERD naming convention. It does not mean the physical PostgreSQL columns have been renamed.
+
+### 2.1 Physical reporting ERD
 
 ```mermaid
 erDiagram
@@ -45,30 +57,30 @@ erDiagram
     dim_date ||--o{ bridge_diagnosis : "diagnosis date"
     dim_date ||--o{ bridge_procedure : "procedure date"
 
-    dim_patient ||--o{ fact_encounter : "patient_key"
-    dim_provider ||--o{ fact_encounter : "provider_version_key"
-    dim_specialty ||--o{ fact_encounter : "specialty_key"
-    dim_department ||--o{ fact_encounter : "department_key"
+    dim_patient ||--o{ fact_encounter : "patient_key_sk"
+    dim_provider ||--o{ fact_encounter : "provider_version_key_sk"
+    dim_specialty ||--o{ fact_encounter : "specialty_key_sk"
+    dim_department ||--o{ fact_encounter : "department_key_sk"
 
-    dim_specialty ||--o{ dim_provider : "specialty_key"
-    dim_department ||--o{ dim_provider : "department_key"
+    dim_specialty ||--o{ dim_provider : "specialty_key_sk"
+    dim_department ||--o{ dim_provider : "department_key_sk"
 
-    dim_specialty ||--o{ fact_billing : "specialty_key"
+    dim_specialty ||--o{ fact_billing : "specialty_key_sk"
 
-    fact_encounter ||--o{ fact_billing : "encounter_key"
+    fact_encounter ||--o{ fact_billing : "encounter_key and specialty_key_sk"
     fact_encounter ||--o{ bridge_diagnosis : "encounter_key"
     fact_encounter ||--o{ bridge_procedure : "encounter_key"
 
-    dim_diagnosis ||--o{ bridge_diagnosis : "diagnosis_key"
-    dim_procedure ||--o{ bridge_procedure : "procedure_key"
+    dim_diagnosis ||--o{ bridge_diagnosis : "diagnosis_key_sk"
+    dim_procedure ||--o{ bridge_procedure : "procedure_key_sk"
 
-    bridge_diagnosis ||--o{ diagnosis_lineage : "bridge_diagnosis_key"
+    bridge_diagnosis ||--o{ diagnosis_lineage : "bridge_diagnosis_key_sk"
 
-    fact_encounter ||--o{ fact_encounter : "next_encounter_id"
+    fact_encounter o|--o{ fact_encounter : "next_encounter_id"
 
     dim_date {
-        int date_key PK
-        date full_date
+        int date_key_sk PK
+        date full_date UK
         int day
         int month
         int quarter
@@ -77,8 +89,8 @@ erDiagram
     }
 
     dim_patient {
-        int patient_key PK
-        int patient_id
+        bigint patient_key_sk PK
+        int patient_id UK
         text first_name
         text last_name
         date date_of_birth
@@ -89,14 +101,14 @@ erDiagram
     }
 
     dim_provider {
-        bigint provider_version_key PK
+        bigint provider_version_key_sk PK
         int provider_id
         text full_name
         text npi
         bool active
         timestamp hired_at
-        int specialty_key FK
-        int department_key FK
+        bigint specialty_key_sk FK
+        bigint department_key_sk FK
         text department_evidence
         date valid_from
         date valid_to
@@ -104,27 +116,27 @@ erDiagram
     }
 
     dim_specialty {
-        int specialty_key PK
-        int specialty_id
+        bigint specialty_key_sk PK
+        int specialty_id UK
         text specialty_name
     }
 
     dim_department {
-        int department_key PK
-        int department_id
+        bigint department_key_sk PK
+        int department_id UK
         text department_name
         int hospital_id
         text hospital_name
     }
 
     dim_diagnosis {
-        int diagnosis_key PK
-        text canonical_icd10_code
+        bigint diagnosis_key_sk PK
+        text canonical_icd10_code UK
         text icd10_description
     }
 
     dim_procedure {
-        int procedure_key PK
+        bigint procedure_key_sk PK
         text cpt_code
         text cpt_description
     }
@@ -132,18 +144,18 @@ erDiagram
     fact_encounter {
         int encounter_id PK
         int patient_id
-        int patient_key FK
+        bigint patient_key_sk FK
         int provider_id
-        bigint provider_version_key FK
+        bigint provider_version_key_sk FK
         int specialty_id
-        int specialty_key FK
+        bigint specialty_key_sk FK
         int department_id
-        int department_key FK
+        bigint department_key_sk FK
         text visit_type
         date admission_date
-        int admission_date_key FK
+        int admission_date_key_sk FK
         date discharge_date
-        int discharge_date_key FK
+        int discharge_date_key_sk FK
         text admission_source
         text discharge_disposition
         int next_encounter_id FK
@@ -158,9 +170,9 @@ erDiagram
         int billing_id PK
         int encounter_id
         int encounter_key FK
-        int specialty_key FK
-        timestamp billed_at
-        int billed_date_key FK
+        bigint specialty_key_sk FK
+        date billed_at
+        int billed_date_key_sk FK
         numeric charge_amount
         numeric paid_amount
         text payer_type
@@ -168,32 +180,32 @@ erDiagram
     }
 
     bridge_diagnosis {
-        int bridge_diagnosis_key PK
+        bigint bridge_diagnosis_key_sk PK
         int encounter_id
         int encounter_key FK
-        int diagnosis_key FK
+        bigint diagnosis_key_sk FK
         bool is_primary
-        timestamp diagnosed_at
-        int diagnosed_date_key FK
+        date diagnosed_at
+        int diagnosed_date_key_sk FK
     }
 
     bridge_procedure {
         int procedure_id PK
         int encounter_id
         int encounter_key FK
-        int procedure_key FK
+        bigint procedure_key_sk FK
         int provider_id
-        timestamp performed_at
-        int performed_date_key FK
+        date performed_at
+        int performed_date_key_sk FK
     }
 
     diagnosis_lineage {
         int diagnosis_id PK
-        int bridge_diagnosis_key FK
+        bigint bridge_diagnosis_key_sk FK
         int original_encounter_id
         text original_icd10_code
         text original_icd10_description
         bool is_primary
-        timestamp diagnosed_at
+        date diagnosed_at
     }
 ```

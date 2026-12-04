@@ -30,20 +30,14 @@ db_exists() {
     grep -q '^1$'
 }
 
-echo "Checking that the two test database names are available..."
+echo "Checking existing isolated test databases..."
 for db in healthtech_default healthtech_3x; do
-  if db_exists "$db"; then
-    echo "STOP: $db already exists. Nothing has been overwritten."
+  if ! db_exists "$db"; then
+    echo "STOP: expected test database $db does not exist."
     exit 1
   fi
 done
-
-echo "Creating isolated copies of the working database..."
-for db in healthtech_default healthtech_3x; do
-  sudo docker compose exec -T db psql -X -v ON_ERROR_STOP=1 \
-    -U healthtech -d postgres \
-    -c "CREATE DATABASE $db TEMPLATE healthtech;"
-done
+echo "Both test databases exist. Reusing them."
 
 prepare_database() {
   local db="$1"
@@ -68,7 +62,7 @@ prepare_database() {
     "
 
   # Load the scaled clinical CSV files into the copy.
-  sed "s|'data/|'/work/scaled/${factor_dir}/|g" resources/load.sql |
+  sed "s|'data/|'/work/scaled_benchmark/${factor_dir}/|g" resources/load.sql |
     sudo docker compose exec -T db psql -X -v ON_ERROR_STOP=1 \
       -U healthtech -d "$db"
 
