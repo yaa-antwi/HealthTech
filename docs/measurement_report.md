@@ -26,11 +26,11 @@ The brief does not give a specific response-time limit in seconds. Therefore, pe
 
 - Database system: PostgreSQL 16.15.
 - Container: `healthtech`.
-- Memory limit: 1 GB.
+- Memory limit: 1 GiB.
 - Database port: 5433.
 - Database engine: PostgreSQL.
-- CPU allocation: Not yet recorded.
-- Resource monitoring: Docker container statistics.
+- CPU allocation: 1 CPU.
+- PostgreSQL `shared_buffers`: 128 MiB.
 
 The original clinical data is kept separate from the reporting tables. The reporting work must not modify the clinical records.
 
@@ -92,11 +92,11 @@ The number of runs and test conditions must be recorded so that the measurements
 
 ### Data preparation evidence
 
-| Scenario         |    Encounters |      Patients | Billing records | Status                                             |
-| ---------------- | ------------: | ------------: | --------------: | -------------------------------------------------- |
-| Original dataset |       138,688 |        40,520 |         136,612 | Loaded                                             |
-| Factor 4         |       554,752 |       162,080 |         546,448 | Loaded into `healthtech_default`                   |
-| Factor 12        | Not confirmed | Not confirmed |   Not confirmed | Required dataset not verified in the test database |
+| Scenario         | Encounters | Patients | Billing records | Status                                                                       |
+| ---------------- | ---------: | -------: | --------------: | ---------------------------------------------------------------------------- |
+| Original dataset |    138,688 |   40,520 |         136,612 | Loaded                                                                       |
+| Factor 4         |    554,752 |  162,080 |         546,448 | Loaded into `healthtech_default`                                             |
+| Factor 12        |  1,664,256 |  486,240 |       1,639,344 | Scale files passed all checks; database load not verified in `healthtech_3x` |
 
 The database named `healthtech_3x` contained 138,688 clinical encounters, which is the original data volume. It did not contain the required factor 12 dataset.
 
@@ -149,25 +149,25 @@ These figures describe database activity during an unfinished refresh. They do n
 
 The comparison must use the same question, dataset size and test conditions.
 
-| Query / stage                                   | Before: clinical database | After: reporting layer       | Change        |
-| ----------------------------------------------- | ------------------------- | ---------------------------- | ------------- |
-| Monthly encounters, factor 4                    | Not measured              | 4.304 ms median warm         | Not available |
-| Diagnosis-and-procedure combinations, factor 4  | Not measured              | 6.561 ms median warm         | Not available |
-| Readmission rates, factor 4                     | Not measured              | 2.896 ms median warm         | Not available |
-| Revenue by specialty and month, factor 4        | Not measured              | 3.189 ms median warm         | Not available |
-| Monthly encounters, factor 12                   | Not measured              | Not measured                 | Not available |
-| Diagnosis-and-procedure combinations, factor 12 | Not measured              | Not measured                 | Not available |
-| Readmission rates, factor 12                    | Not measured              | Not measured                 | Not available |
-| Revenue by specialty and month, factor 12       | Not measured              | Not measured                 | Not available |
-| Reporting refresh, factor 4                     | Not applicable            | Completion time not recorded | Not available |
-| Reporting refresh, factor 12                    | Not applicable            | Not measured                 | Not available |
+| Query / stage                                        | Before: clinical database | After: reporting layer                                                | Change              |
+| ---------------------------------------------------- | ------------------------- | --------------------------------------------------------------------- | ------------------- |
+| Monthly encounters, factor 4                         | 2,512.667 ms median warm  | 4.304 ms median warm                                                  | 99.83% faster       |
+| Diagnosis-and-procedure combinations, factor 4       | 5,045.324 ms median warm  | 6.561 ms median warm                                                  | 99.87% faster       |
+| Readmission rates, factor 4                          | 573.991 ms median warm    | 2.896 ms median warm                                                  | 99.50% faster       |
+| Revenue by specialty and month, factor 4             | 1,029.153 ms median warm  | 3.189 ms median warm                                                  | 99.69% faster       |
+| Monthly encounters, 3x-label check                   | 4,451.722 ms median warm  | 4.377 ms median warm                                                  | 90.17% faster       |
+| Diagnosis-and-procedure combinations, 3x-label check | 20,840.109 ms median warm | 6.258 ms median warm                                                  | 99.97% faster       |
+| Readmission rates, 3x-label check                    | 1,701.651 ms median warm  | 2.338 ms median warm                                                  | 99.86% faster       |
+| Revenue by specialty and month, 3x-label check       | 3,451.126 ms median warm  | 3.391 ms median warm                                                  | 99.90% faster       |
+| Reporting refresh, factor 4                          | Not applicable            | Docker permission failure ended the attempt; no elapsed time recorded | No completed result |
+| Reporting refresh, factor 12                         | Not applicable            | Dataset and database not loaded and verified                          | No completed result |
 
 ## Caveats
 
 - The factor 4 dataset was successfully loaded into `healthtech_default`, with 554,752 clinical encounters.
 - All four reporting-layer queries were measured at factor 4, with one cold run and three warm runs per query.
 - The script also completed four measurements against `healthtech_3x`, but that database contained only the original 138,688 encounters. These are not valid factor 12 measurements.
-- The original clinical database query timings have not yet been recorded at either required test size.
+- The original clinical database timings are available for factor 4 and in the `3x`-labelled before file. The labelled 3x database was not verified as factor 12 data.
 - The reporting refresh duration has not been recorded as a completed measurement.
 - The resource figures are a single observation during an unfinished refresh, not a completed performance measurement.
 - Concurrent-user performance has not yet been established.

@@ -127,14 +127,14 @@ The reporting model has been implemented, but implementation alone does not prov
 - **What I did about it:** No additional transformation is required for the four reporting questions based on the current scope. Sex should only be standardised if a future report requires it. The repeated hospital names do not affect the current reporting questions.
 - **Residual risk:** None identified for the four questions. Who decides: patient registration.
 
-### F-11: The four questions are slow on the clinical schema - Severity: pending
+### F-11: The four questions are slow on the clinical schema - Severity: High
 
-- **What it is:** The brief says every report drags the clinical database down, and today a readmission rate takes over an hour.
-- **How I detected it:** Baseline and reporting-layer benchmark measurements.
-- **Scale:** Factor-4 and factor-12 benchmark datasets have been prepared. The factor-4 dataset has loaded into the isolated default benchmark database. Its reporting refresh is in progress. Final measurements are pending.
-- **Effect on the client's number:** The performance improvement has not yet been established by the completed benchmark comparison.
-- **What I did about it:** Implemented a separate reporting schema and refresh process so analytical queries can run against reporting tables rather than directly against the clinical source. The reporting layer is in the same PostgreSQL database but uses a separate schema. The reporting process does not modify clinical tables.
-- **Residual risk:** The performance improvement and refresh cost must be assessed using the completed benchmark results. The benchmark must establish query timings at the required scales and distinguish refresh cost from report-query performance.
+- **What it is:** Direct questions against the clinical schema are substantially slower than the pre-computed reporting views for the measured factor 4 workload.
+- **How I detected it:** Baseline timings in `sql/benchmarks/before_results/timings_before.csv` and reporting timings in `logs/after_performance_measurements.csv`.
+- **Scale:** The factor 4 clinical dataset contains 554,752 encounters. Median before/after timings are: 2,512.667/4.304 ms for Q1, 5,045.324/6.561 ms for Q2, 573.991/2.896 ms for Q3, and 1,029.153/3.189 ms for Q4. Factor 12 CSV data has been prepared and passed 1,664,256 encounter checks, but it was not loaded or refreshed in a verified benchmark database.
+- **Effect on the client's number:** No result values changed from this performance improvement. The reporting layer can reduce measured query response time, but the refresh cost is not yet included.
+- **What I did about it:** Implemented reporting views and summaries that read pre-computed results. The factor 4 reporting queries were tested once cold and three times warm.
+- **Residual risk:** The reporting refresh duration is not recorded, `healthtech_3x` does not represent factor 12, and concurrent-user performance was not measured. Factor 12 evidence remains pending until a verified load and refresh are completed.
 
 ## Looked wrong, is not wrong
 
